@@ -1,6 +1,6 @@
 # Diabetes Prediction: KNN Classification Demo
 
-An educational machine learning project that uses Python, scikit-learn, and Streamlit to demonstrate diabetes-outcome classification using a K-Nearest Neighbors (KNN) model.
+An educational machine learning project that uses Python and scikit-learn to demonstrate diabetes-outcome classification with a K-Nearest Neighbors (KNN) model. It includes the existing Streamlit interface and a small FastAPI REST service for local learning and testing.
 
 The project includes data preprocessing, cross-validation, hyperparameter tuning, model evaluation, automated tests, and a local interactive web interface.
 
@@ -8,7 +8,7 @@ The project includes data preprocessing, cross-validation, hyperparameter tuning
 
 ## Project Results
 
-The model was trained and evaluated locally using a stratified train/test split.
+The results below were reproduced by running the unchanged training script against the recovered 768-record dataset. The dataset and generated model remain local and are excluded from version control.
 
 | Metric | Result |
 |---|---:|
@@ -29,7 +29,15 @@ The model was trained and evaluated locally using a stratified train/test split.
 | Actual negative | 82 | 18 |
 | Actual positive | 26 | 28 |
 
-These results describe one held-out test split, not clinical performance. Recall optimization alone does not establish that the model is suitable for medical use.
+These results describe one held-out test split, not clinical performance. Recall optimization alone does not establish that the model is suitable for medical use. The dataset and generated model are excluded from the repository, so independent reproduction requires an authorized dataset copy.
+
+### Latest local validation
+
+- The regenerated model reproduced the table above at the displayed precision: best `k=13`, 5-fold CV recall 60.3%, test accuracy 71.4%, precision 60.9%, recall 51.9%, F1 56.0%, and confusion matrix `[[82, 18], [26, 28]]`.
+- FastAPI inference and the Streamlit prediction form were checked with synthetic inputs against the regenerated model. Their predicted classes matched direct predictions from the same model pipeline.
+- The validation found and corrected an inference-preprocessing inconsistency. Training, FastAPI, and Streamlit now convert zero placeholders in `Glucose`, `BloodPressure`, `SkinThickness`, `Insulin`, and `BMI` to missing values before the pipeline imputes them. A zero value for `Pregnancies` remains valid.
+- The automated suite passed **14 tests** in the Python 3.11.4 project environment. These tests use synthetic fixtures; they do not establish clinical validity or independently reproduce the model metrics.
+- Docker build and runtime validation remain pending because Docker was unavailable in the validation environment.
 
 ## Skills and Technologies
 
@@ -39,8 +47,9 @@ These results describe one held-out test split, not clinical performance. Recall
 - **Preprocessing:** Median imputation, feature standardization
 - **Model selection:** GridSearchCV, stratified five-fold cross-validation
 - **Evaluation:** Accuracy, precision, recall, F1 score, confusion matrix, classification report
-- **Application:** Streamlit
-- **Testing and version control:** pytest, Git, GitHub
+- **Applications:** Streamlit interface, FastAPI REST API, Pydantic validation, OpenAPI docs
+- **Containerisation:** Dockerfile for a local API prototype
+- **Testing and version control:** pytest, API integration tests, Git, GitHub
 
 ## What This Project Demonstrates
 
@@ -52,6 +61,10 @@ These results describe one held-out test split, not clinical performance. Recall
 - Saving and loading a trained model pipeline.
 - Building a local Streamlit interface for interactive demonstration.
 - Writing automated tests for dataset validation and preprocessing assumptions.
+- Wrapping the existing model bundle with a validated FastAPI inference endpoint.
+- Exercising API validation, model-loading errors, and inference through local synthetic fixtures.
+- Building a container image definition for local execution; the image has not been run in this environment.
+- Checking API and Streamlit predictions against direct inference from the regenerated local model using synthetic inputs.
 
 ## Dataset
 
@@ -84,12 +97,17 @@ Recall measures the proportion of actual positive examples identified by the mod
 ```text
 diabetes-prediction-ml/
 ├── app.py
+├── api.py
 ├── train_model.py
 ├── requirements.txt
+├── requirements-dev.txt
+├── Dockerfile
+├── .dockerignore
 ├── README.md
 ├── .gitignore
 └── tests/
-    └── test_train_model.py
+    ├── test_train_model.py
+    └── test_api.py
 ```
 
 The dataset and generated model artifact are excluded from version control.
@@ -135,8 +153,7 @@ source .venv/bin/activate
 
 ```bash
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python -m pip install pytest
+python -m pip install -r requirements-dev.txt
 ```
 
 ### 4. Add the dataset
@@ -154,10 +171,10 @@ This generates `diabetes_model.joblib` and prints the evaluation metrics.
 ### 6. Run the tests
 
 ```bash
-python -m pytest
+python -m pytest -q
 ```
 
-The current test suite passed three tests in the development environment. Test success checks selected code behavior; it does not establish model validity or guarantee performance on other data.
+The suite passed 14 tests in the project-local Python 3.11.4 environment during the latest validation. Tests cover dataset validation and preprocessing plus API health, request validation, model loading, inference errors, and OpenAPI routes. They use synthetic fixtures and do not establish model validity or guarantee performance on other data.
 
 ### 7. Launch the Streamlit app
 
@@ -167,9 +184,48 @@ python -m streamlit run app.py
 
 Open the local URL displayed in the terminal, usually `http://localhost:8501`.
 
-The app requires a locally generated model artifact. It is intended for local educational use; do not expose it publicly or enter real patient information.
+The Streamlit app requires the locally generated model artifact. It is intended for local educational use; do not expose it publicly or enter real patient information.
 
 **Security note:** Only load model artifacts you created or otherwise trust. Joblib/pickle-based artifacts can execute code when loaded.
+
+### 8. Run the FastAPI service
+
+After training has created `diabetes_model.joblib`, start the API:
+
+```bash
+python -m uvicorn api:app --reload
+```
+
+- `GET http://127.0.0.1:8000/health` reports API liveness and whether the model file is present.
+- `POST http://127.0.0.1:8000/predict` validates one feature record and returns the model's dataset class.
+- `http://127.0.0.1:8000/docs` provides the generated Swagger UI; `/openapi.json` provides the schema.
+
+The API uses the same serialized scikit-learn pipeline and feature order as the Streamlit app. It does not persist request bodies or log submitted feature values. Invalid requests receive a sanitized HTTP 422; a missing or unreadable model returns HTTP 503, and inference failures return HTTP 500. The endpoint returns a class label, not a probability or clinical risk estimate. Use synthetic examples only.
+
+Example request with invented values in Windows PowerShell:
+
+```powershell
+$body = '{"pregnancies":5,"glucose":200,"blood_pressure":100,"skin_thickness":30,"insulin":250,"bmi":45.0,"diabetes_pedigree_function":1.2,"age":60}'
+curl.exe -X POST "http://127.0.0.1:8000/predict" -H "Content-Type: application/json" -d $body
+```
+
+On macOS or Linux, use the same JSON body with `curl` instead of `curl.exe`.
+
+### 9. Build and run the API container
+
+Docker must be installed and running. The image intentionally excludes the dataset and generated model. Build the API image:
+
+```bash
+docker build -t diabetes-ml-demo .
+```
+
+After training locally, run it with the generated model mounted read-only. PowerShell example:
+
+```powershell
+docker run --rm -p 8000:8000 -v "${PWD}/diabetes_model.joblib:/app/diabetes_model.joblib:ro" diabetes-ml-demo
+```
+
+The health endpoint remains available without a model, but `/predict` returns HTTP 503 until a valid artifact is mounted. This is a local container prototype, not a cloud deployment. Docker build and runtime have not been verified where Docker is unavailable.
 
 ## Current Limitations
 
@@ -179,14 +235,17 @@ The app requires a locally generated model artifact. It is intended for local ed
 - Zero-as-missing handling depends on the dataset version and its documentation.
 - KNN probability outputs are not automatically calibrated clinical-risk estimates.
 - The model has not been established as suitable for clinical decision-making.
+- The API and container are educational local prototypes; no production hosting, authentication, rate limiting, or clinical safeguards are provided.
+- This validation run used Python 3.11.4; dependencies are version-ranged rather than fully locked.
+- Automated API tests use a synthetic model fixture. Separate manual checks compared FastAPI and Streamlit outputs with direct predictions from the regenerated local model using synthetic inputs; broader UI, load, and security testing has not been performed.
+- Docker build and execution remain unverified in environments without Docker installed.
 - External validation, calibration assessment, subgroup analysis, and more rigorous evaluation would be necessary for research beyond this educational demonstration.
-- The app has been tested locally, not deployed as a production service.
 
 ## Future Improvements
 
 - Compare KNN against simple baseline models.
 - Add reproducible experiment tracking and dependency version pinning.
-- Expand tests for input validation, feature ordering, and application behavior.
+- Add automated application-level regression tests for shared preprocessing if the inference interfaces change.
 - Evaluate performance across repeated splits or a suitable nested cross-validation design.
 - Investigate calibration and threshold selection only with a clearly defined evaluation plan and adequate data.
 - Improve application logging, input handling, and deployment security if the project is extended.

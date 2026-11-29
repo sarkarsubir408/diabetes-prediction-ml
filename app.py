@@ -2,8 +2,10 @@
 from pathlib import Path
 
 import joblib
+import numpy as np
 import pandas as pd
 import streamlit as st
+from train_model import ZERO_AS_MISSING
 
 MODEL_PATH = Path(__file__).resolve().parent / "diabetes_model.joblib"
 
@@ -57,6 +59,7 @@ if submitted:
         [[pregnancies, glucose, blood_pressure, skin_thickness, insulin, bmi, pedigree, age]],
         columns=features,
     )
+    row[ZERO_AS_MISSING] = row[ZERO_AS_MISSING].replace(0, np.nan)
     predicted_class = int(model.predict(row)[0])
     st.subheader("Model output")
     st.write(f"Predicted dataset class: **{predicted_class}**")

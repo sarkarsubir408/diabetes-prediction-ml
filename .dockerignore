@@ -1,0 +1,15 @@
+.git/
+.env
+.env.*
+.streamlit/secrets.toml
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.vscode/
+.idea/
+tests/
+diabetes.csv
+diabetes_model.joblib

@@ -31,13 +31,16 @@ The results below were reproduced by running the unchanged training script again
 
 These results describe one held-out test split, not clinical performance. Recall optimization alone does not establish that the model is suitable for medical use. The dataset and generated model are excluded from the repository, so independent reproduction requires an authorized dataset copy.
 
-### Latest local validation
+### Latest local validation (2026-11-30)
 
 - The regenerated model reproduced the table above at the displayed precision: best `k=13`, 5-fold CV recall 60.3%, test accuracy 71.4%, precision 60.9%, recall 51.9%, F1 56.0%, and confusion matrix `[[82, 18], [26, 28]]`.
-- FastAPI inference and the Streamlit prediction form were checked with synthetic inputs against the regenerated model. Their predicted classes matched direct predictions from the same model pipeline.
+- FastAPI inference and the Streamlit prediction form were previously checked with synthetic inputs against the regenerated model. Their predicted classes matched direct predictions from the same model pipeline. In this validation, the Streamlit page and health endpoint also returned HTTP 200 on loopback; that was a startup smoke check, not a new full browser interaction test.
 - The validation found and corrected an inference-preprocessing inconsistency. Training, FastAPI, and Streamlit now convert zero placeholders in `Glucose`, `BloodPressure`, `SkinThickness`, `Insulin`, and `BMI` to missing values before the pipeline imputes them. A zero value for `Pregnancies` remains valid.
 - The automated suite passed **14 tests** in the Python 3.11.4 project environment. These tests use synthetic fixtures; they do not establish clinical validity or independently reproduce the model metrics.
-- Docker build and runtime validation remain pending because Docker was unavailable in the validation environment.
+- Docker Desktop **4.100.1** with Docker CLI/Engine **29.9.3** built and ran the API image. The `python:3.11-slim` base resolved to `sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34`. The container used Python **3.11.18**, NumPy **2.4.6**, pandas **3.1.1**, scikit-learn **1.9.1**, joblib **1.6.0**, FastAPI **0.165.0**, Pydantic **2.14.4**, Streamlit **1.67.0**, and Uvicorn **0.55.0**; `pip check` reported no broken requirements in either the container or host project environment.
+- Container runtime checks passed with three synthetic records: API classes `0, 0, 1` matched direct predictions from the regenerated host model, including an input with zero-as-missing placeholders. The container health check reported healthy; the missing-model case returned HTTP 503 for inference, and an out-of-range input returned a sanitized HTTP 422. The OpenAPI document exposed `/health` and `/predict`.
+- The generated model was mounted read-only, the dataset and model were absent from the image, and the published port was bound to `127.0.0.1` only. No live or real-patient data was used.
+- Docker emitted a deprecation warning because this build used its legacy builder; Buildx was not installed. The image built successfully, but future Docker versions may remove that builder. The base-image tag and dependency ranges are not fully pinned, so later builds may resolve different versions.
 
 ## Skills and Technologies
 
@@ -63,7 +66,7 @@ These results describe one held-out test split, not clinical performance. Recall
 - Writing automated tests for dataset validation and preprocessing assumptions.
 - Wrapping the existing model bundle with a validated FastAPI inference endpoint.
 - Exercising API validation, model-loading errors, and inference through local synthetic fixtures.
-- Building a container image definition for local execution; the image has not been run in this environment.
+- Building and running the local FastAPI container with the model mounted read-only and the published port restricted to loopback.
 - Checking API and Streamlit predictions against direct inference from the regenerated local model using synthetic inputs.
 
 ## Dataset
@@ -222,10 +225,13 @@ docker build -t diabetes-ml-demo .
 After training locally, run it with the generated model mounted read-only. PowerShell example:
 
 ```powershell
-docker run --rm -p 8000:8000 -v "${PWD}/diabetes_model.joblib:/app/diabetes_model.joblib:ro" diabetes-ml-demo
+$ModelPath = (Resolve-Path .\diabetes_model.joblib).Path
+docker run --rm --publish 127.0.0.1:8000:8000 `
+  --mount "type=bind,source=$ModelPath,target=/app/diabetes_model.joblib,readonly" `
+  diabetes-ml-demo
 ```
 
-The health endpoint remains available without a model, but `/predict` returns HTTP 503 until a valid artifact is mounted. This is a local container prototype, not a cloud deployment. Docker build and runtime have not been verified where Docker is unavailable.
+The host port is explicitly bound to loopback so the example does not publish the service to other network interfaces. The health endpoint remains available without a model and reports `model_available: false`; `/predict` returns HTTP 503 until a valid artifact is mounted. This is a local container prototype, not a cloud deployment. On 2026-11-30, the image built and the runtime checks described above passed on Docker Desktop 4.100.1 / Docker Engine 29.9.3.
 
 ## Current Limitations
 
@@ -236,9 +242,9 @@ The health endpoint remains available without a model, but `/predict` returns HT
 - KNN probability outputs are not automatically calibrated clinical-risk estimates.
 - The model has not been established as suitable for clinical decision-making.
 - The API and container are educational local prototypes; no production hosting, authentication, rate limiting, or clinical safeguards are provided.
-- This validation run used Python 3.11.4; dependencies are version-ranged rather than fully locked.
+- The host test environment used Python 3.11.4, while the container used Python 3.11.18. Dependency requirements are version-ranged, not fully locked, and `python:3.11-slim` is a moving tag; the versions recorded above describe this build, not a guarantee for future builds.
 - Automated API tests use a synthetic model fixture. Separate manual checks compared FastAPI and Streamlit outputs with direct predictions from the regenerated local model using synthetic inputs; broader UI, load, and security testing has not been performed.
-- Docker build and execution remain unverified in environments without Docker installed.
+- Docker validation was a local smoke check, not a load, penetration, cross-host, or production deployment test. The container uses the base image's default root user; keep this prototype local and review least-privilege execution before any wider exposure. The legacy builder warning and unpinned base image/dependency ranges are reproducibility and future-compatibility limitations.
 - External validation, calibration assessment, subgroup analysis, and more rigorous evaluation would be necessary for research beyond this educational demonstration.
 
 ## Future Improvements

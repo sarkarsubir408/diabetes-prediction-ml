@@ -3,11 +3,14 @@
 Expected input: diabetes.csv, with the Pima-style columns documented in README.md.
 This is a learning demo, not a medical diagnostic tool.
 """
+
+from datetime import datetime, timezone
 from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
+import sklearn
 from sklearn.impute import SimpleImputer
 from sklearn.metrics import (
     accuracy_score,
@@ -56,8 +59,20 @@ def load_dataset(path: Path = DATA_PATH) -> tuple[pd.DataFrame, pd.Series]:
         raise ValueError(f"Dataset is missing required columns: {missing_columns}")
 
     data = data[FEATURES + [TARGET]].copy()
+    if len(data) < 25:
+        raise ValueError("Dataset must contain at least 25 rows for evaluation.")
+    for column in FEATURES + [TARGET]:
+        data[column] = pd.to_numeric(data[column], errors="raise")
+    values = data[FEATURES].to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("Feature values must be finite numbers (no inf/NaN).")
+    if (values < 0).any():
+        raise ValueError("Feature values must not be negative.")
     if data[TARGET].isna().any() or not set(data[TARGET].unique()).issubset({0, 1}):
         raise ValueError("Outcome must contain only non-missing binary labels 0 and 1.")
+    class_counts = data[TARGET].value_counts()
+    if len(class_counts) < 2 or class_counts.min() < 5:
+        raise ValueError("Outcome must contain at least 5 rows of each class.")
 
     X = data[FEATURES].copy()
     y = data[TARGET].astype(int).copy()
@@ -106,7 +121,18 @@ def main() -> None:
     print(classification_report(y_test, predictions, labels=[0, 1], zero_division=0))
 
     # Save the complete fitted pipeline and feature metadata together.
-    joblib.dump({"model": model, "features": FEATURES}, MODEL_PATH)
+    bundle = {
+        "model": model,
+        "features": FEATURES,
+        "metadata": {
+            "scikit_learn_version": sklearn.__version__,
+            "trained_at_utc": datetime.now(timezone.utc).isoformat(),
+            "dataset_rows": int(len(X)),
+            "best_k": int(search.best_params_["knn__n_neighbors"]),
+            "note": "Educational demo model; not clinically validated.",
+        },
+    }
+    joblib.dump(bundle, MODEL_PATH)
     print(f"\nSaved model bundle to: {MODEL_PATH}")
     print("Do not interpret this model output as a medical diagnosis or calibrated risk.")
 

@@ -5,12 +5,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY requirements.txt ./
-RUN python -m pip install --no-cache-dir --upgrade pip \
-    && python -m pip install --no-cache-dir -r requirements.txt
+COPY requirements-api.txt ./
+RUN python -m pip install --no-cache-dir -r requirements-api.txt \
+    && useradd --create-home --uid 10001 appuser
 
-COPY api.py train_model.py ./
+COPY api.py train_model.py model_bundle.py ./
 
+USER appuser
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \

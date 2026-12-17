@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from train_model import FEATURES, ZERO_AS_MISSING, load_dataset
+from train_model import FEATURES, load_dataset
 
 
 class LoadDatasetTests(unittest.TestCase):
@@ -13,17 +13,20 @@ class LoadDatasetTests(unittest.TestCase):
         self.path = Path(self.temp_dir.name) / "diabetes.csv"
         rows = []
         for outcome in (0, 1):
-            rows.append({
-                "Pregnancies": 0,
-                "Glucose": 0,
-                "BloodPressure": 70,
-                "SkinThickness": 20,
-                "Insulin": 0,
-                "BMI": 25.0,
-                "DiabetesPedigreeFunction": 0.4,
-                "Age": 30,
-                "Outcome": outcome,
-            })
+            for _ in range(15):
+                rows.append(
+                    {
+                        "Pregnancies": 0,
+                        "Glucose": 0,
+                        "BloodPressure": 70,
+                        "SkinThickness": 20,
+                        "Insulin": 0,
+                        "BMI": 25.0,
+                        "DiabetesPedigreeFunction": 0.4,
+                        "Age": 30,
+                        "Outcome": outcome,
+                    }
+                )
         pd.DataFrame(rows).to_csv(self.path, index=False)
 
     def tearDown(self):
@@ -41,6 +44,32 @@ class LoadDatasetTests(unittest.TestCase):
         data = pd.read_csv(self.path)
         data.loc[0, "Outcome"] = 2
         data.to_csv(self.path, index=False)
+        with self.assertRaises(ValueError):
+            load_dataset(self.path)
+
+    def test_non_numeric_feature_is_rejected(self):
+        data = pd.read_csv(self.path)
+        data["Glucose"] = data["Glucose"].astype(object)
+        data.loc[0, "Glucose"] = "high"
+        data.to_csv(self.path, index=False)
+        with self.assertRaises(ValueError):
+            load_dataset(self.path)
+
+    def test_negative_and_infinite_features_are_rejected(self):
+        for bad in (-1, float("inf")):
+            data = pd.read_csv(self.path)
+            data.loc[0, "BMI"] = bad
+            data.to_csv(self.path, index=False)
+            with self.assertRaises(ValueError):
+                load_dataset(self.path)
+
+    def test_single_class_and_too_few_rows_are_rejected(self):
+        data = pd.read_csv(self.path)
+        data["Outcome"] = 0
+        data.to_csv(self.path, index=False)
+        with self.assertRaises(ValueError):
+            load_dataset(self.path)
+        pd.read_csv(self.path).head(4).to_csv(self.path, index=False)
         with self.assertRaises(ValueError):
             load_dataset(self.path)
 

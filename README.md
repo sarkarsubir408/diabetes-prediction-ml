@@ -101,15 +101,21 @@ Recall measures the proportion of actual positive examples identified by the mod
 diabetes-prediction-ml/
 ├── app.py
 ├── api.py
+├── model_bundle.py
 ├── train_model.py
 ├── requirements.txt
+├── requirements-api.txt
 ├── requirements-dev.txt
+├── pyproject.toml
 ├── Dockerfile
+├── LICENSE
+├── .github/workflows/ci.yml
 ├── .dockerignore
 ├── README.md
 ├── .gitignore
 └── tests/
     ├── test_train_model.py
+    ├── test_model_bundle.py
     └── test_api.py
 ```
 
@@ -119,7 +125,7 @@ The dataset and generated model artifact are excluded from version control.
 
 ### Requirements
 
-- Python 3.10 or newer
+- Python 3.11 or newer
 - pip
 - The expected `diabetes.csv` dataset
 
@@ -177,7 +183,7 @@ This generates `diabetes_model.joblib` and prints the evaluation metrics.
 python -m pytest -q
 ```
 
-The suite passed 14 tests in the project-local Python 3.11.4 environment during the latest validation. Tests cover dataset validation and preprocessing plus API health, request validation, model loading, inference errors, and OpenAPI routes. They use synthetic fixtures and do not establish model validity or guarantee performance on other data.
+The suite passed 31 tests (Python 3.12, 2026-12-17), including when invoked from a different working directory. Tests cover dataset validation and preprocessing, shared model-bundle validation, API health, strict request validation, model loading/reloading, inference errors, and OpenAPI routes. GitHub Actions CI runs ruff and the suite on Python 3.11 and 3.12. They use synthetic fixtures and do not establish model validity or guarantee performance on other data.
 
 ### 7. Launch the Streamlit app
 
@@ -199,7 +205,7 @@ After training has created `diabetes_model.joblib`, start the API:
 python -m uvicorn api:app --reload
 ```
 
-- `GET http://127.0.0.1:8000/health` reports API liveness and whether the model file is present.
+- `GET http://127.0.0.1:8000/health` reports API liveness; `model_available` is true only when the model bundle loads and passes schema/feature-order validation (a corrupt file reports `false`). Replacing the model file is picked up automatically without a restart.
 - `POST http://127.0.0.1:8000/predict` validates one feature record and returns the model's dataset class.
 - `http://127.0.0.1:8000/docs` provides the generated Swagger UI; `/openapi.json` provides the schema.
 
@@ -231,7 +237,7 @@ docker run --rm --publish 127.0.0.1:8000:8000 `
   diabetes-ml-demo
 ```
 
-The host port is explicitly bound to loopback so the example does not publish the service to other network interfaces. The health endpoint remains available without a model and reports `model_available: false`; `/predict` returns HTTP 503 until a valid artifact is mounted. This is a local container prototype, not a cloud deployment. On 2026-11-30, the image built and the runtime checks described above passed on Docker Desktop 4.100.1 / Docker Engine 29.9.3.
+The host port is explicitly bound to loopback so the example does not publish the service to other network interfaces. The health endpoint remains available without a model and reports `model_available: false`; `/predict` returns HTTP 503 until a valid artifact is mounted. The image installs only the slim pinned `requirements-api.txt` (no Streamlit) and runs as a non-root user. This is a local container prototype, not a cloud deployment. On 2026-11-30, the image built and the runtime checks described above passed on Docker Desktop 4.100.1 / Docker Engine 29.9.3.
 
 ## Current Limitations
 
@@ -242,15 +248,15 @@ The host port is explicitly bound to loopback so the example does not publish th
 - KNN probability outputs are not automatically calibrated clinical-risk estimates.
 - The model has not been established as suitable for clinical decision-making.
 - The API and container are educational local prototypes; no production hosting, authentication, rate limiting, or clinical safeguards are provided.
-- The host test environment used Python 3.11.4, while the container used Python 3.11.18. Dependency requirements are version-ranged, not fully locked, and `python:3.11-slim` is a moving tag; the versions recorded above describe this build, not a guarantee for future builds.
+- Direct dependencies are pinned in `requirements.txt` / `requirements-api.txt`, but transitive dependencies are not fully locked and `python:3.11-slim` is a moving tag, so future builds may still resolve different transitive versions.
 - Automated API tests use a synthetic model fixture. Separate manual checks compared FastAPI and Streamlit outputs with direct predictions from the regenerated local model using synthetic inputs; broader UI, load, and security testing has not been performed.
-- Docker validation was a local smoke check, not a load, penetration, cross-host, or production deployment test. The container uses the base image's default root user; keep this prototype local and review least-privilege execution before any wider exposure. The legacy builder warning and unpinned base image/dependency ranges are reproducibility and future-compatibility limitations.
+- Docker validation was a local smoke check, not a load, penetration, cross-host, or production deployment test. The container now runs as a non-root user, but keep this prototype local; authentication and rate limiting are still not provided if it were exposed.
 - External validation, calibration assessment, subgroup analysis, and more rigorous evaluation would be necessary for research beyond this educational demonstration.
 
 ## Future Improvements
 
 - Compare KNN against simple baseline models.
-- Add reproducible experiment tracking and dependency version pinning.
+- Add reproducible experiment tracking and a full transitive dependency lockfile.
 - Add automated application-level regression tests for shared preprocessing if the inference interfaces change.
 - Evaluate performance across repeated splits or a suitable nested cross-validation design.
 - Investigate calibration and threshold selection only with a clearly defined evaluation plan and adequate data.
@@ -258,4 +264,4 @@ The host port is explicitly bound to loopback so the example does not publish th
 
 ## License
 
-No license is currently specified. Add an appropriate license before inviting others to reuse the code. Confirm the dataset's own terms separately; a code license does not automatically license the dataset.
+MIT — see [LICENSE](LICENSE). The license covers this code only; confirm the dataset's own terms separately, as a code license does not license the dataset.

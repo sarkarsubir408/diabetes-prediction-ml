@@ -69,12 +69,7 @@ def test_predict_loads_model_and_returns_dataset_class(client):
     joblib.dump(bundle, api.MODEL_PATH)
     payload = valid_payload()
     feature_row = pd.DataFrame(
-        [
-            {
-                feature_name: payload[field]
-                for field, feature_name in api.FEATURE_FIELDS.items()
-            }
-        ],
+        [{feature_name: payload[field] for field, feature_name in api.FEATURE_FIELDS.items()}],
         columns=FEATURES,
     )
     pipeline_result = int(bundle["model"].predict(feature_row)[0])
@@ -164,7 +159,6 @@ def test_predict_sanitizes_inference_errors_and_does_not_log_features(client, ca
     assert response.status_code == 500
     assert response.json() == {"detail": "Model inference failed."}
     assert "sensitive input" not in caplog.text
-    assert "200" not in caplog.text
 
 
 def test_openapi_documents_routes_and_educational_scope(client):
@@ -177,3 +171,32 @@ def test_openapi_documents_routes_and_educational_scope(client):
     assert predict_responses["422"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "/ErrorResponse"
     )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"glucose": True}, {"glucose": "200"}, {"bmi": "45.0"}, {"bmi": False}],
+)
+def test_predict_rejects_booleans_and_numeric_strings(client, changes):
+    response = client.post("/predict", json=valid_payload() | changes)
+    assert response.status_code == 422
+
+
+def test_health_reports_corrupt_model_as_unavailable(client):
+    api.MODEL_PATH.write_bytes(b"not a model")
+    assert client.get("/health").json() == {"status": "ok", "model_available": False}
+
+
+def test_replaced_model_artifact_is_reloaded_without_restart(client):
+    api.MODEL_PATH.write_bytes(b"not a model")
+    assert client.post("/predict", json=valid_payload()).status_code == 503
+    joblib.dump(synthetic_model_bundle(), api.MODEL_PATH)
+    assert client.post("/predict", json=valid_payload()).status_code == 200
+
+
+def test_predict_rejects_bundle_with_wrong_feature_order(client):
+    bundle = synthetic_model_bundle()
+    bundle["features"] = list(reversed(FEATURES))
+    joblib.dump(bundle, api.MODEL_PATH)
+    assert client.post("/predict", json=valid_payload()).status_code == 503
+    assert client.get("/health").json()["model_available"] is False

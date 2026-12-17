@@ -4,17 +4,14 @@ import logging
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-import joblib
-import numpy as np
-import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt
 from starlette.responses import JSONResponse
 
-from train_model import FEATURES, ZERO_AS_MISSING
+from model_bundle import ModelBundleError, load_bundle, predict_class
 
 logger = logging.getLogger(__name__)
 MODEL_PATH = Path(
@@ -41,23 +38,34 @@ EDUCATIONAL_DISCLAIMER = (
 )
 
 
+def _reject_bool_or_string(value: object) -> object:
+    if isinstance(value, (bool, str)):
+        raise ValueError("Numeric values must be JSON numbers, not booleans/strings.")
+    return value
+
+
+StrictNumber = Annotated[float, BeforeValidator(_reject_bool_or_string)]
+
+
 class PredictionRequest(BaseModel):
     """One synthetic or otherwise non-sensitive example in the app's input ranges."""
 
     model_config = ConfigDict(extra="forbid")
 
-    pregnancies: int = Field(ge=0, le=20)
-    glucose: int = Field(ge=0, le=300)
-    blood_pressure: int = Field(ge=0, le=200)
-    skin_thickness: int = Field(ge=0, le=100)
-    insulin: int = Field(ge=0, le=900)
-    bmi: float = Field(ge=0, le=70)
-    diabetes_pedigree_function: float = Field(ge=0, le=3)
-    age: int = Field(ge=1, le=120)
+    pregnancies: StrictInt = Field(ge=0, le=20)
+    glucose: StrictInt = Field(ge=0, le=300)
+    blood_pressure: StrictInt = Field(ge=0, le=200)
+    skin_thickness: StrictInt = Field(ge=0, le=100)
+    insulin: StrictInt = Field(ge=0, le=900)
+    bmi: StrictNumber = Field(ge=0, le=70)
+    diabetes_pedigree_function: StrictNumber = Field(ge=0, le=3)
+    age: StrictInt = Field(ge=1, le=120)
 
 
 class PredictionResponse(BaseModel):
-    predicted_class: int = Field(description="Class label learned from the training dataset.")
+    predicted_class: Literal[0, 1] = Field(
+        description="Class label learned from the training dataset."
+    )
     disclaimer: str = EDUCATIONAL_DISCLAIMER
 
 
@@ -74,24 +82,26 @@ class ModelUnavailableError(Exception):
     """Raised when a usable local model bundle is unavailable."""
 
 
-@lru_cache(maxsize=1)
-def load_model_bundle() -> dict:
-    """Load only the locally generated model bundle with the expected schema."""
-    if not MODEL_PATH.is_file():
-        raise ModelUnavailableError("Model artifact is missing.")
+@lru_cache(maxsize=4)
+def _load_bundle_cached(path: str, _mtime_ns: int, _size: int) -> dict:
+    return load_bundle(Path(path))
 
+
+def load_model_bundle() -> dict:
+    """Load the validated bundle; reloads automatically if the file changes."""
     try:
-        bundle = joblib.load(MODEL_PATH)
-        if not isinstance(bundle, dict):
-            raise ValueError("Unexpected model bundle format.")
-        if bundle.get("features") != FEATURES:
-            raise ValueError("Model feature metadata does not match the application.")
-        if not callable(getattr(bundle.get("model"), "predict", None)):
-            raise ValueError("Model bundle does not contain a prediction model.")
-        return bundle
-    except Exception as exc:
+        stat = MODEL_PATH.stat()
+    except OSError:
+        raise ModelUnavailableError("Model artifact is missing.") from None
+    try:
+        return _load_bundle_cached(str(MODEL_PATH), stat.st_mtime_ns, stat.st_size)
+    except ModelBundleError as exc:
         logger.error("Model artifact unavailable; failure_type=%s", type(exc).__name__)
         raise ModelUnavailableError("Model artifact is invalid or unreadable.") from None
+
+
+# Backwards-compatible cache clearing for tests/callers.
+load_model_bundle.cache_clear = _load_bundle_cached.cache_clear  # type: ignore[attr-defined]
 
 
 app = FastAPI(
@@ -115,8 +125,12 @@ async def request_validation_error_handler(
 
 @app.get("/health", response_model=HealthResponse, summary="Check API availability")
 def health_check() -> HealthResponse:
-    """Report API liveness separately from local model-artifact availability."""
-    return HealthResponse(model_available=MODEL_PATH.is_file())
+    """Report liveness; model_available is true only for a valid, loadable bundle."""
+    try:
+        load_model_bundle()
+    except ModelUnavailableError:
+        return HealthResponse(model_available=False)
+    return HealthResponse(model_available=True)
 
 
 @app.post(
@@ -146,15 +160,10 @@ def predict(request: PredictionRequest) -> PredictionResponse:
             detail="The trained model is unavailable. Train the model locally before inference.",
         ) from None
 
-    values = {
-        column: getattr(request, field)
-        for field, column in FEATURE_FIELDS.items()
-    }
-    row = pd.DataFrame([values], columns=bundle["features"])
-    row[ZERO_AS_MISSING] = row[ZERO_AS_MISSING].replace(0, np.nan)
+    values = {column: getattr(request, field) for field, column in FEATURE_FIELDS.items()}
     try:
-        predicted_class = int(bundle["model"].predict(row)[0])
-    except Exception as exc:
+        predicted_class = predict_class(bundle, values)
+    except Exception as exc:  # noqa: BLE001 - sanitize inference errors
         # Exception messages may include request data; log only the error class.
         logger.error("Model inference failed; failure_type=%s", type(exc).__name__)
         raise HTTPException(status_code=500, detail="Model inference failed.") from None

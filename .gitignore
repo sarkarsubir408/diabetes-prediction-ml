@@ -19,3 +19,10 @@ diabetes_model.joblib
 .vscode/
 .idea/
 .DS_Store
+
+# Private local inputs, fitted estimators and tooling
+*.csv
+*.pkl
+*.pickle
+.venv-milestone/
+.ruff_cache/

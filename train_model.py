@@ -5,6 +5,7 @@ This is a learning demo, not a medical diagnostic tool.
 """
 
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 
 import joblib
@@ -62,6 +63,8 @@ def load_dataset(path: Path = DATA_PATH) -> tuple[pd.DataFrame, pd.Series]:
     if len(data) < 25:
         raise ValueError("Dataset must contain at least 25 rows for evaluation.")
     for column in FEATURES + [TARGET]:
+        if pd.api.types.is_bool_dtype(data[column]):
+            raise ValueError("Boolean columns are not numeric measurements or labels.")
         data[column] = pd.to_numeric(data[column], errors="raise")
     values = data[FEATURES].to_numpy(dtype=float)
     if not np.isfinite(values).all():
@@ -80,8 +83,25 @@ def load_dataset(path: Path = DATA_PATH) -> tuple[pd.DataFrame, pd.Series]:
     return X, y
 
 
-def main() -> None:
-    X, y = load_dataset()
+def training_folds(X_train, y_train):
+    """Check the actual post-split minority count and every fitting subset."""
+    if set(y_train) != {0, 1} or y_train.value_counts().min() < 5:
+        raise ValueError("Each training class needs at least five rows after splitting.")
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    splits = list(cv.split(X_train, y_train))
+    if any(X_train.iloc[fit].isna().all().any() for fit, _ in splits):
+        raise ValueError("An input feature is entirely missing in a fitting fold.")
+    limit = min(49, min(len(fit) for fit, _ in splits))
+    return splits, list(range(1, limit + 1))
+
+
+def main(data_path: Path = DATA_PATH) -> None:
+    if MODEL_PATH.exists():
+        raise FileExistsError("Keep the existing model. Train only in a fresh directory.")
+    digest = sha256(data_path.read_bytes()).hexdigest()
+    X, y = load_dataset(data_path)
+    if sha256(data_path.read_bytes()).hexdigest() != digest:
+        raise ValueError("CSV changed during loading.")
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, stratify=y, random_state=42
     )
@@ -93,10 +113,11 @@ def main() -> None:
             ("knn", KNeighborsClassifier()),
         ]
     )
-    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    cv, grid = training_folds(X_train, y_train)
     search = GridSearchCV(
         estimator=pipeline,
-        param_grid={"knn__n_neighbors": list(range(1, 50))},
+        param_grid={"knn__n_neighbors": grid},
+        error_score="raise",
         scoring="recall",
         cv=cv,
         n_jobs=-1,
@@ -128,11 +149,13 @@ def main() -> None:
             "scikit_learn_version": sklearn.__version__,
             "trained_at_utc": datetime.now(timezone.utc).isoformat(),
             "dataset_rows": int(len(X)),
+            "dataset_sha256": digest,
             "best_k": int(search.best_params_["knn__n_neighbors"]),
             "note": "Educational demo model; not clinically validated.",
         },
     }
-    joblib.dump(bundle, MODEL_PATH)
+    with MODEL_PATH.open("xb") as destination:
+        joblib.dump(bundle, destination)
     print(f"\nSaved model bundle to: {MODEL_PATH}")
     print("Do not interpret this model output as a medical diagnosis or calibrated risk.")
 

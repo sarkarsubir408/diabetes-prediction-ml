@@ -1,0 +1,110 @@
+{
+  "scope": "Educational aggregate validation only; no clinical diagnosis, screening or individual risk assessment.",
+  "source": "Original saved 29 November 2026 CSV; exact SHA-256 recovered and verified 27 December.",
+  "dataset_sha256": "698c203a14aa31941d2251175330c9199f3ccdb31597abbba2a3e35416257a72",
+  "checkpoint": "8e3814c",
+  "validation": "Stratified five-fold pooled out-of-fold predictions within original 614 training records, fixed KNN k=13; historical 154 test records excluded from selection.",
+  "verification": "Replayed on Linux with scikit-learn 1.9.1. A direct Euclidean neighbor calculation confirmed all 14 matrices. The supplied 8- and 9-vote false positive counts were corrected from 44 and 31 to 34 and 18. The owner reported 68 passing tests on Windows, class 0 for a fictional Streamlit input and a 5/13 explorer display of 73.6% accuracy, 79.4% recall and 67.7% F1.",
+  "default_cutoff": 7,
+  "selected_cutoff": 5,
+  "rows": [
+    {
+      "cutoff": 0,
+      "tn": 0,
+      "fp": 400,
+      "fn": 0,
+      "tp": 214
+    },
+    {
+      "cutoff": 1,
+      "tn": 89,
+      "fp": 311,
+      "fn": 4,
+      "tp": 210
+    },
+    {
+      "cutoff": 2,
+      "tn": 153,
+      "fp": 247,
+      "fn": 10,
+      "tp": 204
+    },
+    {
+      "cutoff": 3,
+      "tn": 206,
+      "fp": 194,
+      "fn": 17,
+      "tp": 197
+    },
+    {
+      "cutoff": 4,
+      "tn": 244,
+      "fp": 156,
+      "fn": 28,
+      "tp": 186
+    },
+    {
+      "cutoff": 5,
+      "tn": 282,
+      "fp": 118,
+      "fn": 44,
+      "tp": 170
+    },
+    {
+      "cutoff": 6,
+      "tn": 322,
+      "fp": 78,
+      "fn": 71,
+      "tp": 143
+    },
+    {
+      "cutoff": 7,
+      "tn": 347,
+      "fp": 53,
+      "fn": 85,
+      "tp": 129
+    },
+    {
+      "cutoff": 8,
+      "tn": 366,
+      "fp": 34,
+      "fn": 118,
+      "tp": 96
+    },
+    {
+      "cutoff": 9,
+      "tn": 382,
+      "fp": 18,
+      "fn": 138,
+      "tp": 76
+    },
+    {
+      "cutoff": 10,
+      "tn": 391,
+      "fp": 9,
+      "fn": 164,
+      "tp": 50
+    },
+    {
+      "cutoff": 11,
+      "tn": 396,
+      "fp": 4,
+      "fn": 195,
+      "tp": 19
+    },
+    {
+      "cutoff": 12,
+      "tn": 400,
+      "fp": 0,
+      "fn": 208,
+      "tp": 6
+    },
+    {
+      "cutoff": 13,
+      "tn": 400,
+      "fp": 0,
+      "fn": 212,
+      "tp": 2
+    }
+  ]
+}

@@ -13,3 +13,16 @@ __pycache__/
 tests/
 diabetes.csv
 diabetes_model.joblib
+
+# Private local inputs, fitted estimators and tooling
+*.csv
+*.pkl
+*.pickle
+.venv-milestone/
+.ruff_cache/
+*.joblib
+*.zip
+**/*.csv
+**/*.joblib
+**/*.pkl
+**/*.pickle

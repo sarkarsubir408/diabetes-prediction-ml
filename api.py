@@ -2,7 +2,6 @@
 
 import logging
 import os
-from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -11,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt
 from starlette.responses import JSONResponse
 
-from model_bundle import ModelBundleError, load_bundle, predict_class
+from model_bundle import ModelBundleError, age_warning, clear_cache, load_bundle, predict_class
 
 logger = logging.getLogger(__name__)
 MODEL_PATH = Path(
@@ -34,12 +33,13 @@ FEATURE_FIELDS = {
 
 EDUCATIONAL_DISCLAIMER = (
     "Educational output only; not a diagnosis, clinical risk estimate, or basis "
-    "for healthcare decisions."
+    "for healthcare decisions. Fictional examples only. Inputs outside the training "
+    "population may give unreliable results."
 )
 
 
 def _reject_bool_or_string(value: object) -> object:
-    if isinstance(value, (bool, str)):
+    if type(value) not in (int, float):
         raise ValueError("Numeric values must be JSON numbers, not booleans/strings.")
     return value
 
@@ -50,7 +50,7 @@ StrictNumber = Annotated[float, BeforeValidator(_reject_bool_or_string)]
 class PredictionRequest(BaseModel):
     """One synthetic or otherwise non-sensitive example in the app's input ranges."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     pregnancies: StrictInt = Field(ge=0, le=20)
     glucose: StrictInt = Field(ge=0, le=300)
@@ -59,7 +59,11 @@ class PredictionRequest(BaseModel):
     insulin: StrictInt = Field(ge=0, le=900)
     bmi: StrictNumber = Field(ge=0, le=70)
     diabetes_pedigree_function: StrictNumber = Field(ge=0, le=3)
-    age: StrictInt = Field(ge=1, le=120)
+    age: StrictInt = Field(
+        ge=1,
+        le=120,
+        description="Input bounds only. The historical training ages were 21 to 81 years.",
+    )
 
 
 class PredictionResponse(BaseModel):
@@ -82,26 +86,14 @@ class ModelUnavailableError(Exception):
     """Raised when a usable local model bundle is unavailable."""
 
 
-@lru_cache(maxsize=4)
-def _load_bundle_cached(path: str, _mtime_ns: int, _size: int) -> dict:
-    return load_bundle(Path(path))
-
-
 def load_model_bundle() -> dict:
-    """Load the validated bundle; reloads automatically if the file changes."""
     try:
-        stat = MODEL_PATH.stat()
-    except OSError:
-        raise ModelUnavailableError("Model artifact is missing.") from None
-    try:
-        return _load_bundle_cached(str(MODEL_PATH), stat.st_mtime_ns, stat.st_size)
-    except ModelBundleError as exc:
-        logger.error("Model artifact unavailable; failure_type=%s", type(exc).__name__)
-        raise ModelUnavailableError("Model artifact is invalid or unreadable.") from None
+        return load_bundle(MODEL_PATH)
+    except ModelBundleError:
+        raise ModelUnavailableError("Model unavailable.") from None
 
 
-# Backwards-compatible cache clearing for tests/callers.
-load_model_bundle.cache_clear = _load_bundle_cached.cache_clear  # type: ignore[attr-defined]
+load_model_bundle.cache_clear = clear_cache
 
 
 app = FastAPI(
@@ -131,6 +123,17 @@ def health_check() -> HealthResponse:
     except ModelUnavailableError:
         return HealthResponse(model_available=False)
     return HealthResponse(model_available=True)
+
+
+@app.get("/ready", responses={503: {"model": ErrorResponse}})
+def readiness() -> dict[str, str]:
+    """Require a loadable model and a successful fictional prediction."""
+    probe = dict(zip(FEATURE_FIELDS.values(), [1, 110, 70, 20, 80, 25.0, 0.47, 30], strict=True))
+    try:
+        predict_class(load_model_bundle(), probe)
+    except Exception:  # noqa: BLE001 - do not expose model internals
+        raise HTTPException(status_code=503, detail="Model not ready.") from None
+    return {"status": "ready"}
 
 
 @app.post(
@@ -169,4 +172,7 @@ def predict(request: PredictionRequest) -> PredictionResponse:
         raise HTTPException(status_code=500, detail="Model inference failed.") from None
 
     logger.info("Educational prediction completed.")
-    return PredictionResponse(predicted_class=predicted_class)
+    disclaimer = EDUCATIONAL_DISCLAIMER
+    if warning := age_warning(request.age):
+        disclaimer += " " + warning
+    return PredictionResponse(predicted_class=predicted_class, disclaimer=disclaimer)

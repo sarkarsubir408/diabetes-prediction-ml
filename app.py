@@ -1,40 +1,44 @@
 """Streamlit interface for an educational diabetes ML demo."""
 
+import os
 from pathlib import Path
 
 import streamlit as st
 
-from model_bundle import ModelBundleError, load_bundle, predict_class
+from model_bundle import ModelBundleError, age_warning, load_bundle, predict_class
 
-MODEL_PATH = Path(__file__).resolve().parent / "diabetes_model.joblib"
+MODEL_PATH = Path(
+    os.environ.get(
+        "DIABETES_MODEL_PATH", Path(__file__).resolve().with_name("diabetes_model.joblib")
+    )
+)
 
 st.set_page_config(page_title="Diabetes ML Demo", page_icon="🩺", layout="centered")
-
-
-@st.cache_resource
-def load_validated_bundle():
-    # Only load model artifacts you created yourself. Joblib/pickle files can
-    # execute code when loaded and must not be accepted from untrusted sources.
-    return load_bundle(MODEL_PATH)
 
 
 st.title("🩺 Diabetes Classification — Educational Demo")
 st.warning(
     "Not for medical use. This model is not clinically validated and cannot "
     "diagnose diabetes or estimate an individual's clinical risk. Do not use "
-    "its output to make healthcare decisions. Consult a qualified healthcare professional."
+    "its output to make healthcare decisions. Use fictional inputs only."
 )
 st.write(
     "Enter example feature values to see how a trained machine-learning model classifies "
     "the record. Zero values for selected measurements are treated as missing by the pipeline."
 )
 
+st.caption(
+    "Values outside the training population can give unreliable results. The historical "
+    "training ages were 21 to 81 years. Form limits only check input format and range."
+)
+st.page_link("pages/2_KNN_Decision_Threshold.py", label="Explore KNN decision thresholds")
+
 try:
-    bundle = load_validated_bundle()
+    bundle = load_bundle(MODEL_PATH)
 except ModelBundleError:
     st.error(
-        "Model unavailable. Run `python train_model.py` to create a valid "
-        "local model bundle, then restart the app."
+        "Model unavailable. Check the trusted local model and package versions. "
+        "The threshold explorer works without a model."
     )
     st.stop()
 
@@ -95,6 +99,8 @@ with st.form("prediction_form"):
     submitted = st.form_submit_button("Run demo prediction")
 
 if submitted:
+    if warning := age_warning(age):
+        st.warning(warning)
     values = {
         "Pregnancies": pregnancies,
         "Glucose": glucose,
@@ -108,7 +114,7 @@ if submitted:
     try:
         predicted_class = predict_class(bundle, values)
     except Exception:  # noqa: BLE001 - show friendly UI error
-        st.error("Prediction failed. Retrain the model locally and try again.")
+        st.error("Prediction failed. Check the inputs and trusted local model.")
         st.stop()
     st.subheader("Model output")
     st.write(f"Predicted dataset class: **{predicted_class}**")
